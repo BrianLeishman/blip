@@ -51,7 +51,8 @@ names, and no blanket list of failed Actions runs. Archived repositories are ski
 - **C / Comments:** one row per unread notification thread, opening its latest
   human issue comment, PR conversation comment, inline review comment, or review
   containing text. Comments must be newer than both the initial cutoff and the
-  thread's GitHub read timestamp. Bots, your own comments, empty review votes,
+  thread's GitHub read timestamp. Bots, Codecov's report comments
+  (`codecov-commenter`), your own comments, empty review votes,
   CI notifications, and state changes without a new human comment are excluded.
   Draft PRs do not produce comment alerts. Standalone PR comment alerts require
   earlier participation (you authored, commented on, or reviewed the PR), or an
@@ -65,6 +66,8 @@ names, and no blanket list of failed Actions runs. Archived repositories are ski
   with GitHub's mention reason; `NEW` identifies other threads. This does not
   prove the latest comment itself mentions you. Unchanged threads reuse cached
   comment data until GitHub reports new activity or a different read timestamp.
+  The cache is saved beside the config in an ignored `*.comments.local.json` file
+  so a restart does not refetch every thread. Deleting the file forces a full refetch.
   Discussions are not currently included.
   A successful browser-open command clears that comment alert immediately on blip.
   A later human comment gets a new ID and returns. Acknowledgments persist beside

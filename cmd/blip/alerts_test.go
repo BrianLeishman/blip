@@ -1,11 +1,46 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/BrianLeishman/blip/dashboard"
+	ghdata "github.com/BrianLeishman/blip/internal/github"
 )
+
+func TestLoadComments(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "blip.comments.local.json")
+	missing := ghdata.NewClient(ghdata.Config{})
+	loadComments(missing, path)
+	if missing.Comments == nil || len(missing.Comments) != 0 {
+		t.Fatalf("missing file: %#v", missing.Comments)
+	}
+	body, err := json.Marshal(map[string]ghdata.CachedComments{
+		"1": {Signature: "1/Viewer/since", Rows: []dashboard.Row{{ID: "Org/widget/issues/7#issuecomment-5", Section: "comment", Title: "Teammate: Example"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded := ghdata.NewClient(ghdata.Config{})
+	loadComments(loaded, path)
+	if loaded.Comments["1"].Signature != "1/Viewer/since" || len(loaded.Comments["1"].Rows) != 1 {
+		t.Fatalf("valid file: %#v", loaded.Comments)
+	}
+	if err = os.WriteFile(path, []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	broken := ghdata.NewClient(ghdata.Config{})
+	loadComments(broken, path)
+	if broken.Comments == nil || len(broken.Comments) != 0 {
+		t.Fatalf("unreadable file: %#v", broken.Comments)
+	}
+}
 
 func TestCommentAcknowledgmentSurvivesRestartAndNewCommentsReturn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")

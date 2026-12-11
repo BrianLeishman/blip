@@ -32,7 +32,7 @@ func TestUnreadHumanCommentsAndCache(t *testing.T) {
 case "$*" in
  api\ graphql\ *) printf '%s\n' "$GQL" ;;
  *notifications\?*) ok "$THREADS" ;;
- *issues/7/comments*) ok '[{"id":1,"body":"old","created_at":"2026-10-05T09:00:00Z","user":{"login":"Old"}},{"id":2,"body":"seen","created_at":"2026-10-05T10:30:00Z","user":{"login":"Seen"}},{"id":3,"body":"self","created_at":"2026-10-05T12:30:00Z","user":{"login":"viewer"}},{"id":4,"body":"bot","created_at":"2026-10-05T14:30:00Z","user":{"login":"automation","type":"Bot"}},{"id":5,"body":"human","created_at":"2026-10-05T11:30:00Z","user":{"login":"Teammate"}}]' ;;
+ *issues/7/comments*) ok '[{"id":1,"body":"old","created_at":"2026-10-05T09:00:00Z","user":{"login":"Old"}},{"id":2,"body":"seen","created_at":"2026-10-05T10:30:00Z","user":{"login":"Seen"}},{"id":3,"body":"self","created_at":"2026-10-05T12:30:00Z","user":{"login":"viewer"}},{"id":4,"body":"bot","created_at":"2026-10-05T14:30:00Z","user":{"login":"automation","type":"Bot"}},{"id":5,"body":"human","created_at":"2026-10-05T11:30:00Z","user":{"login":"Teammate"}},{"id":9,"body":"Codecov Report","created_at":"2026-10-05T16:30:00Z","user":{"login":"codecov-commenter","type":"User"}}]' ;;
  *pulls/7/comments*) ok '[{"id":6,"body":"inline","created_at":"2026-10-05T12:00:00Z","user":{"login":"Reviewer"}},{"id":8,"body":"bot","created_at":"2026-10-05T16:00:00Z","user":{"login":"app[bot]"}}]' ;;
  *pulls/7/reviews*) ok '[{"id":7,"body":"","submitted_at":"2026-10-05T15:00:00Z","user":{"login":"Approver"}}]' ;;
  *) exit 1 ;;
@@ -137,6 +137,105 @@ esac
 	rows, err = client.fetchAlerts(t.Context(), "Viewer")
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("read comments retained: %#v %v", rows, err)
+	}
+}
+
+func TestSavedCommentsSurviveANewClient(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("CALLS", logPath)
+	fakeAlertsGH(t, `echo "$*" >> "$CALLS"
+case "$*" in
+ *notifications\?*) ok "$THREADS" ;;
+ *issues/7/comments*) ok '[{"id":5,"body":"human","created_at":"2026-10-05T11:30:00Z","user":{"login":"Teammate"}}]' ;;
+ *) exit 1 ;;
+esac
+`)
+	thread := notification{ID: "1", Unread: true, Reason: "mention", UpdatedAt: "2026-10-05T16:00:00Z", LastReadAt: "2026-10-05T11:00:00Z"}
+	thread.Repository.FullName = "Org/widget"
+	thread.Subject.Type = "Issue"
+	thread.Subject.Title = "Example issue"
+	thread.Subject.URL = "https://api.github.com/repos/Org/widget/issues/7"
+	b, err := json.Marshal([]notification{thread})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("THREADS", string(b))
+	cfg := Config{Owners: []string{"Org"}, CommentsSince: "2026-10-05T10:00:00Z"}
+	first := NewClient(cfg)
+	rows, err := first.fetchAlerts(t.Context(), "Viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows: %#v", rows)
+	}
+	saved, err := json.Marshal(first.Comments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each client gets its own copy: a miss overwrites the entry it missed.
+	for _, tc := range []struct {
+		name, viewer, since string
+		wantFetches         int
+	}{
+		{"same viewer and cutoff", "Viewer", cfg.CommentsSince, 1},
+		{"different viewer", "Other", cfg.CommentsSince, 2},
+		{"different cutoff", "Viewer", "2026-10-01T00:00:00Z", 3},
+	} {
+		client := NewClient(Config{Owners: cfg.Owners, CommentsSince: tc.since})
+		if err = json.Unmarshal(saved, &client.Comments); err != nil {
+			t.Fatal(err)
+		}
+		again, err := client.fetchAlerts(t.Context(), tc.viewer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.wantFetches == 1 && (len(again) != 1 || again[0] != rows[0]) {
+			t.Fatalf("restored row: %#v", again)
+		}
+		calls, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(calls), "issues/7/comments"); got != tc.wantFetches {
+			t.Fatalf("%s: %d comment fetches, want %d", tc.name, got, tc.wantFetches)
+		}
+	}
+}
+
+func TestThreadWithoutCommentRowsSkipsPullState(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("CALLS", log)
+	fakeAlertsGH(t, `echo "$*" >> "$CALLS"
+case "$*" in
+ api\ graphql\ *) echo '{"data":{"p0":{"pullRequest":{"isDraft":false,"mergeStateStatus":"CLEAN","author":{"__typename":"User","login":"Viewer"},"assignees":{"nodes":[]}}}}}' ;;
+ *notifications\?*) ok "$THREADS" ;;
+ *issues/7/comments*|*pulls/7/comments*|*pulls/7/reviews*) ok '[]' ;;
+ *) exit 1 ;;
+esac
+`)
+	thread := notification{ID: "1", Unread: true, UpdatedAt: "2026-10-05T16:00:00Z", LastReadAt: "2026-10-05T11:00:00Z"}
+	thread.Repository.FullName = "Org/widget"
+	thread.Subject.Type = "PullRequest"
+	thread.Subject.URL = "https://api.github.com/repos/Org/widget/pulls/7"
+	b, err := json.Marshal([]notification{thread})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("THREADS", string(b))
+	client := NewClient(Config{Owners: []string{"Org"}, CommentsSince: "2026-10-05T10:00:00Z"})
+	for range 2 {
+		rows, err := client.fetchAlerts(t.Context(), "Viewer")
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("rows: %#v %v", rows, err)
+		}
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(calls), "api graphql") != 1 {
+		t.Fatalf("pull request state read again for a thread with no comment rows:\n%s", calls)
 	}
 }
 

@@ -142,10 +142,11 @@ func Validate(c Config) error {
 }
 
 // Client caches comments on unchanged notification threads between refreshes.
+// The comment cache can be saved and restored through Comments.
 // Use one client per serial polling loop; Fetch calls must not overlap.
 type Client struct {
 	config      Config
-	comments    map[string]cachedComments
+	Comments    map[string]CachedComments
 	deployments map[DeploymentWorkflow]cachedDeployment
 	restMu      sync.Mutex
 	rest        map[string]cachedREST
@@ -154,7 +155,7 @@ type Client struct {
 func NewClient(c Config) *Client {
 	return &Client{
 		config:      c,
-		comments:    map[string]cachedComments{},
+		Comments:    map[string]CachedComments{},
 		deployments: map[DeploymentWorkflow]cachedDeployment{},
 		rest:        map[string]cachedREST{},
 	}

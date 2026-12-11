@@ -60,10 +60,14 @@ type comment struct {
 	User        struct{ Login, Type string }
 }
 
-type cachedComments struct {
-	signature string
-	rows      []dashboard.Row
+// CachedComments is one notification thread's comment rows and the signature they were computed from.
+type CachedComments struct {
+	Signature string          `json:"signature"`
+	Rows      []dashboard.Row `json:"rows,omitempty"`
 }
+
+// Bump when fetchThreadComments changes which comments become rows: saved rows were computed by the old rules.
+const commentRules = "1"
 
 type cachedDeployment struct {
 	at   time.Time
@@ -171,7 +175,9 @@ func (client *Client) fetchAlerts(ctx context.Context, viewer string) ([]dashboa
 			continue
 		}
 		active[n.ID] = true
-		signature := n.UpdatedAt + "/" + n.LastReadAt + "/" + n.Subject.Title + "/" + n.Reason
+		signature := commentRules + "/" + viewer + "/" + client.config.CommentsSince + "/" + n.UpdatedAt + "/" + n.LastReadAt + "/" + n.Subject.Title + "/" + n.Reason
+		cached, ok := client.Comments[n.ID]
+		fresh := ok && cached.Signature == signature
 		pullID := ""
 		if n.Subject.Type == "PullRequest" {
 			_, number, ok := subjectPath(n.Subject.URL, n.Repository.FullName, "pulls")
@@ -179,7 +185,11 @@ func (client *Client) fetchAlerts(ctx context.Context, viewer string) ([]dashboa
 				return nil, fmt.Errorf("invalid notification subject URL")
 			}
 			pullID = n.Repository.FullName + "/pull/" + number
-			pullIDs = append(pullIDs, pullID)
+			// A thread known to have no comment rows shows nothing, whatever state its
+			// pull request is in. Most unread threads are like that, so skip their lookup.
+			if !fresh || len(cached.Rows) > 0 {
+				pullIDs = append(pullIDs, pullID)
+			}
 		}
 		tasks = append(tasks, func() ([]dashboard.Row, error) {
 			var pr Item
@@ -194,16 +204,13 @@ func (client *Client) fetchAlerts(ctx context.Context, viewer string) ([]dashboa
 					return nil, nil
 				}
 			}
-			cacheMu.Lock()
-			cached, ok := client.comments[n.ID]
-			cacheMu.Unlock()
-			if ok && cached.signature == signature {
-				return cached.rows, nil
+			if fresh {
+				return cached.Rows, nil
 			}
 			rows, err := client.fetchThreadComments(ctx, n, viewer, client.config.CommentsSince, pr)
 			if err == nil {
 				cacheMu.Lock()
-				client.comments[n.ID] = cachedComments{signature, rows}
+				client.Comments[n.ID] = CachedComments{Signature: signature, Rows: rows}
 				cacheMu.Unlock()
 			}
 			return rows, err
@@ -213,9 +220,9 @@ func (client *Client) fetchAlerts(ctx context.Context, viewer string) ([]dashboa
 	if pulls, err = pullStates(ctx, pullIDs); err != nil {
 		return nil, err
 	}
-	for id := range client.comments {
+	for id := range client.Comments {
 		if !active[id] {
-			delete(client.comments, id)
+			delete(client.Comments, id)
 		}
 	}
 	// Check each configured repository once, even if it has no open PRs.
@@ -325,7 +332,8 @@ func (client *Client) fetchThreadComments(ctx context.Context, n notification, v
 			if err == nil && strings.EqualFold(c.User.Login, viewer) {
 				participated = true
 			}
-			if err != nil || !at.After(floor) || c.ID <= 0 || strings.TrimSpace(c.Body) == "" || strings.EqualFold(c.User.Login, viewer) || c.User.Type == "Bot" || strings.HasSuffix(strings.ToLower(c.User.Login), "[bot]") {
+			// Codecov's coverage report comes from an ordinary user account, so the bot checks miss it.
+			if err != nil || !at.After(floor) || c.ID <= 0 || strings.TrimSpace(c.Body) == "" || strings.EqualFold(c.User.Login, viewer) || c.User.Type == "Bot" || strings.HasSuffix(strings.ToLower(c.User.Login), "[bot]") || strings.EqualFold(c.User.Login, "codecov-commenter") {
 				continue
 			}
 			mentioned = mentioned || mentionsUser(c.Body, viewer)

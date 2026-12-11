@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,8 +45,11 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	commentsPath := strings.TrimSuffix(*configPath, ".json") + ".comments.local.json"
 	if *once {
-		r, err := fetch(ctx, ghdata.NewClient(config))
+		client := ghdata.NewClient(config)
+		loadComments(client, commentsPath)
+		r, err := fetch(ctx, client)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -78,7 +82,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := run(ctx, name, config, state, *probe, *interval); err != nil && ctx.Err() == nil {
+		if err := run(ctx, name, config, state, *probe, *interval, commentsPath); err != nil && ctx.Err() == nil {
 			log.Print(err)
 		}
 		pause(ctx, 2*time.Second)
@@ -127,7 +131,7 @@ type update struct {
 	err    error
 }
 
-func run(ctx context.Context, name string, c ghdata.Config, state *alertState, probe bool, interval time.Duration) error {
+func run(ctx context.Context, name string, c ghdata.Config, state *alertState, probe bool, interval time.Duration, commentsPath string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	p, err := serial.Open(name, &serial.Mode{BaudRate: 115200})
@@ -164,8 +168,18 @@ func run(ctx context.Context, name string, c ghdata.Config, state *alertState, p
 	if !probe {
 		go func() {
 			client := ghdata.NewClient(c)
+			loadComments(client, commentsPath)
+			var saved []byte
 			for {
 				r, e := fetch(ctx, client)
+				// A refresh that times out still fills the cache, so save after failures too.
+				if b, _ := json.Marshal(client.Comments); !bytes.Equal(b, saved) {
+					if err := writeLocalState(ctx, commentsPath, json.RawMessage(b)); err == nil {
+						saved = b
+					} else if ctx.Err() == nil {
+						log.Printf("Save comments: %v", err)
+					}
+				}
 				select {
 				case updates <- update{r, e}:
 				case <-ctx.Done():

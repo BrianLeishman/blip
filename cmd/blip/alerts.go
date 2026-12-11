@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/BrianLeishman/blip/dashboard"
+	ghdata "github.com/BrianLeishman/blip/internal/github"
 )
 
 // Local acknowledgments and snoozes are independent of GitHub's inbox.
@@ -50,6 +52,26 @@ func loadAlertState(ctx context.Context, configPath string) (*alertState, error)
 		s.opened = map[string]bool{}
 	}
 	return s, nil
+}
+
+// A saved comment cache spares a restart or reconnect from refetching every unread
+// thread. It is only a cache: an unreadable file costs a slow start, never a crash loop.
+func loadComments(client *ghdata.Client, path string) {
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return
+	}
+	var saved map[string]ghdata.CachedComments
+	if err == nil {
+		err = json.Unmarshal(b, &saved)
+	}
+	if err != nil {
+		log.Printf("Saved comments ignored: %v", err)
+		return
+	}
+	if saved != nil {
+		client.Comments = saved
+	}
 }
 
 func (s *alertState) acknowledge(ctx context.Context, id string) error {

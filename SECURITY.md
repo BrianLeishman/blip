@@ -58,6 +58,10 @@ item IDs and source-activity hashes. Activity hashes also travel to the device s
 a hold can identify the exact update the user saw. These hashes are change
 fingerprints, not authentication credentials. Snoozing only changes local state.
 
+The comment cache is an ignored `*.comments.local.json` file beside the
+configuration. It holds repository paths, issue and PR titles, commenter logins,
+and comment IDs. Delete the file to refetch every thread.
+
 ## Before publishing changes
 
 - Inspect the staged files and Git history, including examples and image metadata.
