@@ -33,7 +33,7 @@ func prQueries(c Config) []prQuery {
 // GitHub caps one GraphQL request at 500,000 nodes, and additional authors are unbounded.
 const searchBatch = 8
 
-const prFragment = `fragment pr on PullRequest{number title isDraft reviewDecision mergeable mergeStateStatus canBeRebased updatedAt headRefOid repository{nameWithOwner rebaseMergeAllowed} author{__typename login} assignees(first:100){nodes{login}} reviewRequests(first:100){nodes{requestedReviewer{__typename ...on User{login} ...on Bot{login} ...on Team{slug}}}} labels(first:100){nodes{name}} reviews(last:100){pageInfo{hasPreviousPage} nodes{state submittedAt author{__typename login}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ...on CheckRun{name status conclusion startedAt completedAt} ...on StatusContext{context state createdAt}}}}}}}}`
+const prFragment = `fragment pr on PullRequest{number title isDraft reviewDecision mergeable mergeStateStatus canBeRebased updatedAt headRefOid repository{nameWithOwner rebaseMergeAllowed} author{__typename login} assignees(first:100){nodes{login}} reviewRequests(first:100){nodes{requestedReviewer{__typename ...on User{login} ...on Bot{login} ...on Team{slug}}}} labels(first:100){nodes{name}} reviews(last:100){pageInfo{hasPreviousPage} nodes{state submittedAt commit{oid} author{__typename login}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ...on CheckRun{name status conclusion startedAt completedAt} ...on StatusContext{context state createdAt}}}}}}}}`
 
 // GraphQL reports a bot as login "dependabot" plus type Bot. Callers still compare
 // the historical dependabot[bot] and app/dependabot forms.
@@ -80,6 +80,7 @@ type gqlPR struct {
 		Nodes    []struct {
 			State       string
 			SubmittedAt string
+			Commit      struct{ Oid string }
 			Author      graphQLActor
 		}
 	}
@@ -333,7 +334,7 @@ func (n gqlPR) item() (Item, bool, error) {
 		return item, true, nil
 	}
 	for _, r := range n.Reviews.Nodes {
-		rev := Review{State: r.State, SubmittedAt: r.SubmittedAt}
+		rev := Review{State: r.State, SubmittedAt: r.SubmittedAt, CommitID: r.Commit.Oid}
 		rev.User.Login = r.Author.login()
 		rev.User.Type = r.Author.Typename
 		item.Reviews = append(item.Reviews, rev)

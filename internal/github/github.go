@@ -45,6 +45,7 @@ type Review struct {
 	User        struct{ Login, Type string }
 	State       string
 	SubmittedAt string `json:"submitted_at"`
+	CommitID    string `json:"commit_id"`
 }
 type Result struct {
 	Snapshot dashboard.Snapshot
@@ -68,9 +69,9 @@ func gh(ctx context.Context, dst any, args ...string) error {
 	return nil
 }
 
-// Approvals uses each person's latest decisive review, not the number of review events.
-// Comments don't revoke approvals; dismissed reviews don't count.
-func Approvals(reviews []Review) int {
+// latestReviews keeps each person's latest decisive review. Comments don't
+// revoke an approval; a later changes-requested or dismissed review does.
+func latestReviews(reviews []Review) map[string]Review {
 	latest := map[string]Review{}
 	for _, r := range reviews {
 		if r.User.Login == "" || r.User.Type == "Bot" || r.State == "PENDING" || r.State == "COMMENTED" {
@@ -81,8 +82,14 @@ func Approvals(reviews []Review) int {
 			latest[r.User.Login] = r
 		}
 	}
+	return latest
+}
+
+// Approvals counts people, not review events: one for each person whose
+// latest decisive review approves.
+func Approvals(reviews []Review) int {
 	n := 0
-	for _, r := range latest {
+	for _, r := range latestReviews(reviews) {
 		if r.State == "APPROVED" {
 			n++
 		}
@@ -218,6 +225,11 @@ func (client *Client) Fetch(ctx context.Context) (Result, error) {
 		badge := fmt.Sprintf("%d/%d", n, c.RequiredApprovals)
 		detail := "Review requested from you"
 		if pr.section == "review" {
+			// The viewer's approval of the newest commit stands, so a new request
+			// for it asks for nothing. A push brings the pull request back.
+			if mine := latestReviews(reviews)[viewer]; mine.State == "APPROVED" && mine.CommitID == item.HeadRefOid {
+				continue
+			}
 			if n >= c.RequiredApprovals {
 				continue
 			}

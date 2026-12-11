@@ -127,6 +127,8 @@ The CLI login needs access to notifications and Actions in the relevant reposito
 - **R / Review:** `is:open -is:draft review-requested:@me`, sorted by **most
   approvals first**, then **least recently updated** within each approval count,
   with fewer than the configured number of approvals.
+  A PR you approved at its newest commit is hidden, even when you are asked
+  again: there is nothing new to review. A push brings it back.
   PRs with merge conflicts are hidden until the conflict is resolved. Your own,
   eligible Dependabot, and additional-author PRs keep their conflict status visible
   in Mine.

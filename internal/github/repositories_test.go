@@ -222,6 +222,31 @@ func TestReviewQueueHidesUnreadyCIWithoutHidingOwnedPRs(t *testing.T) {
 	}
 }
 
+func TestReviewQueueHidesMyApprovalOfNewestCommit(t *testing.T) {
+	fakeSearchGH(t)
+	approved := func(user, commit string) Review {
+		r := Review{State: "APPROVED", CommitID: commit}
+		r.User.Login = user
+		return r
+	}
+	t.Setenv("GQL", searchBody("Viewer", [][]fakePR{{}, {
+		{repo: "Org/a", number: 1, title: "Asked again, nothing pushed", head: "new", updated: "2026-01-01T00:00:00Z", reviews: []Review{approved("Viewer", "new")}},
+		{repo: "Org/a", number: 2, title: "Asked again after a push", head: "new", updated: "2026-01-02T00:00:00Z", reviews: []Review{approved("Viewer", "old")}},
+		{repo: "Org/a", number: 3, title: "Someone else approved", head: "new", updated: "2026-01-03T00:00:00Z", reviews: []Review{approved("Reviewer1", "new")}},
+	}}))
+	result, err := Fetch(t.Context(), Config{Repositories: []string{"Org/a"}, RequiredApprovals: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, row := range result.Snapshot.Rows {
+		got = append(got, row.ID)
+	}
+	if want := []string{"Org/a/pull/2", "Org/a/pull/3"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 func TestConflictsHiddenFromReviewButRetainedForOwnedAuthors(t *testing.T) {
 	fakeSearchGH(t)
 	pr := func(number int, merge string) fakePR {
@@ -385,12 +410,12 @@ func emptyGroups(n int) [][]fakePR {
 }
 
 type fakePR struct {
-	repo, title, merge, updated, author, authorType string
-	number                                          int
-	draft, moreReviews, moreChecks                  bool
-	requests, assignees                             []string
-	checks                                          []Check
-	reviews                                         []Review
+	repo, title, merge, updated, author, authorType, head string
+	number                                                int
+	draft, moreReviews, moreChecks                        bool
+	requests, assignees                                   []string
+	checks                                                []Check
+	reviews                                               []Review
 }
 
 func (p fakePR) node() json.RawMessage {
@@ -420,10 +445,10 @@ func (p fakePR) node() json.RawMessage {
 		if r.User.Type == "Bot" {
 			kind = "Bot"
 		}
-		reviewNodes = append(reviewNodes, map[string]any{"state": r.State, "submittedAt": r.SubmittedAt, "author": map[string]any{"__typename": kind, "login": r.User.Login}})
+		reviewNodes = append(reviewNodes, map[string]any{"state": r.State, "submittedAt": r.SubmittedAt, "commit": map[string]any{"oid": r.CommitID}, "author": map[string]any{"__typename": kind, "login": r.User.Login}})
 	}
 	node := map[string]any{
-		"number": p.number, "title": p.title, "isDraft": p.draft, "mergeStateStatus": p.merge, "updatedAt": p.updated,
+		"number": p.number, "title": p.title, "isDraft": p.draft, "mergeStateStatus": p.merge, "updatedAt": p.updated, "headRefOid": p.head,
 		"repository":     map[string]any{"nameWithOwner": p.repo},
 		"author":         map[string]any{"__typename": authorType, "login": p.author},
 		"assignees":      map[string]any{"nodes": assignees},
